@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="om">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hakim Chat</title>
+<style>
+:root{--bg:#f3f7f5;--card:#fff;--ink:#102a24;--main:#0b6e56;--mine:#cdeee0;--line:#cfdcd6}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:520px;margin:auto;height:100dvh;display:flex;flex-direction:column;background:var(--card)}
+header{background:var(--main);color:#fff;padding:14px;display:flex;gap:10px;align-items:center}
+header h1{font-size:1.2rem;margin:0;flex:1}
+section{flex:1;min-height:0;display:flex;flex-direction:column;padding:14px;gap:10px;overflow-y:auto}
+[hidden]{display:none!important}
+input,button{font:inherit;padding:12px;border-radius:10px;border:1px solid var(--line)}
+button{background:var(--main);color:#fff;border:0}
+.alt,.user{background:var(--card);color:var(--ink);border:1px solid var(--line);text-align:left}
+#msgs{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px}
+.m{max-width:80%;padding:9px 12px;border-radius:14px;background:var(--bg);overflow-wrap:anywhere}
+.me{align-self:flex-end;background:var(--mine)}
+#send{display:flex;gap:8px}
+#text{flex:1;min-width:0}
+small{color:#567}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <button id="back" hidden>←</button>
+    <h1 id="title">Hakim Chat</h1>
+    <button id="out" hidden>Ba'i</button>
+  </header>
+
+  <section id="auth">
+    <input id="name" placeholder="Maqaa (yeroo galmooftu qofa)" maxlength="30">
+    <input id="email" type="email" placeholder="Email">
+    <input id="pass" type="password" placeholder="Password (yoo xiqqaate 6)">
+    <button id="login">Seeni</button>
+    <button id="signup" class="alt">Haaraa galmaa'i</button>
+    <p id="err" role="alert"></p>
+    <small>Hubachiisa: ergaan kee iccitiin guutuu miti. Abbaan appii kanaa (admin) database irraa dubbisuu danda'a.</small>
+  </section>
+
+  <section id="users" hidden></section>
+
+  <section id="chat" hidden>
+    <div id="msgs"></div>
+    <form id="send">
+      <input id="text" placeholder="Ergaa barreessi" maxlength="1000" autocomplete="off">
+      <button>Ergi</button>
+    </form>
+  </section>
+</main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged }
+  from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, doc, setDoc, collection, addDoc, query, orderBy, limitToLast, onSnapshot, serverTimestamp }
+  from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const app = initializeApp({
+  apiKey: "AIzaSyATex2vwzweL6hCIw4752XAb6FGxuETSn0",
+  authDomain: "hakim-chat-2a3ce.firebaseapp.com",
+  projectId: "hakim-chat-2a3ce",
+  storageBucket: "hakim-chat-2a3ce.firebasestorage.app",
+  messagingSenderId: "302334983879",
+  appId: "1:302334983879:web:971d291b439a6c887a48e2"
+});
+const auth = getAuth(app), db = getFirestore(app);
+const $ = id => document.getElementById(id);
+let me = null, chatId = null, stopUsers = null, stopMsgs = null;
+
+function show(view, title = "Hakim Chat") {
+  for (const v of ["auth", "users", "chat"]) $(v).hidden = v !== view;
+  $("title").textContent = title;
+  $("back").hidden = view !== "chat";
+  $("out").hidden = view === "auth";
+}
+const fail = e => { $("err").textContent = "Hin milkoofne: " + e.code; };
+
+$("signup").onclick = async () => {
+  const name = $("name").value.trim();
+  if (!name) return $("err").textContent = "Maqaa kee barreessi.";
+  try {
+    const r = await createUserWithEmailAndPassword(auth, $("email").value.trim(), $("pass").value);
+    await setDoc(doc(db, "users", r.user.uid), { name });
+  } catch (e) { fail(e); }
+};
+$("login").onclick = () =>
+  signInWithEmailAndPassword(auth, $("email").value.trim(), $("pass").value).catch(fail);
+$("out").onclick = () => signOut(auth);
+$("back").onclick = () => { stopMsgs?.(); show("users"); };
+
+onAuthStateChanged(auth, user => {
+  me = user;
+  stopUsers?.(); stopMsgs?.();
+  $("users").replaceChildren(); $("msgs").replaceChildren();
+  $("err").textContent = ""; $("pass").value = "";
+  if (!user) return show("auth");
+  show("users");
+  stopUsers = onSnapshot(collection(db, "users"), snap => {
+    $("users").replaceChildren();
+    snap.forEach(d => {
+      if (d.id === me.uid) return;
+      const b = document.createElement("button");
+      b.className = "user";
+      b.textContent = d.data().name;
+      b.onclick = () => openChat(d.id, d.data().name);
+      $("users").append(b);
+    });
+    if (!$("users").children.length) $("users").textContent = "Ammaaf nama biraa hin jiru. Hiriyaan kee akka galmaa'u afeeri.";
+  }, e => { $("users").textContent = "Dogoggora: " + e.code; });
+});
+
+function openChat(uid, name) {
+  stopMsgs?.();
+  chatId = [me.uid, uid].sort().join("_");
+  $("msgs").replaceChildren();
+  show("chat", name);
+  const q = query(collection(db, "chats", chatId, "messages"), orderBy("at"), limitToLast(100));
+  stopMsgs = onSnapshot(q, snap => {
+    $("msgs").replaceChildren(...snap.docs.map(d => {
+      const p = document.createElement("div");
+      p.className = "m" + (d.data().from === me.uid ? " me" : "");
+      p.textContent = d.data().text;
+      return p;
+    }));
+    $("msgs").scrollTop = $("msgs").scrollHeight;
+  }, e => { $("msgs").textContent = "Dogoggora: " + e.code; });
+}
+
+$("send").onsubmit = e => {
+  e.preventDefault();
+  const text = $("text").value.trim();
+  if (!text) return;
+  $("text").value = "";
+  addDoc(collection(db, "chats", chatId, "messages"), { from: me.uid, text, at: serverTimestamp() })
+    .catch(err => alert("Ergaan hin ergamne: " + err.code));
+};
+</script>
+</body>
+</html>
